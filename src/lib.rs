@@ -1,3 +1,5 @@
+pub mod cli;
+pub mod dot;
 pub mod layout;
 pub mod parser;
 
@@ -76,4 +78,11 @@ impl std::error::Error for ParseError {}
 /// Parses RUML source and lays it out on a blank canvas.
 pub fn layout_source(source: &str) -> Result<Layout, ParseError> {
     layout::build(&parser::parse(source)?)
+}
+
+/// Converts RUML source to Graphviz DOT text.
+pub fn transpile(source: &str) -> Result<String, ParseError> {
+    let doc = parser::parse(source)?;
+    let laid_out = layout::build(&doc)?;
+    Ok(dot::render(&doc, &laid_out))
 }

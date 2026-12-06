@@ -46,6 +46,8 @@ impl Relationship {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Document {
+    /// Title of the first `entity_relationship` block that has one.
+    pub title: Option<String>,
     /// In declaration order.
     pub entities: Vec<Entity>,
     /// In declaration order, across all `entity_relationship` blocks.
@@ -168,6 +170,7 @@ pub fn parse(src: &str) -> Result<Document, ParseError> {
     let mut s = Scanner::new(src);
     let mut entities: Vec<Entity> = Vec::new();
     let mut relationships = Vec::new();
+    let mut title = None;
 
     loop {
         s.skip_ws();
@@ -184,13 +187,13 @@ pub fn parse(src: &str) -> Result<Document, ParseError> {
                 }
                 entities.push(entity);
             }
-            "entity_relationship" => parse_diagram(&mut s, &mut relationships)?,
+            "entity_relationship" => parse_diagram(&mut s, &mut relationships, &mut title)?,
             other => return Err(s.err(format!("unknown keyword `{other}`"))),
         }
     }
 
     validate(&entities, &relationships)?;
-    Ok(Document { entities, relationships })
+    Ok(Document { title, entities, relationships })
 }
 
 fn parse_entity(s: &mut Scanner) -> Result<Entity, ParseError> {
@@ -219,12 +222,17 @@ fn parse_entity(s: &mut Scanner) -> Result<Entity, ParseError> {
     Ok(Entity { name, attributes })
 }
 
-fn parse_diagram(s: &mut Scanner, out: &mut Vec<Relationship>) -> Result<(), ParseError> {
+fn parse_diagram(
+    s: &mut Scanner,
+    out: &mut Vec<Relationship>,
+    first_title: &mut Option<String>,
+) -> Result<(), ParseError> {
     while !s.close() {
         match s.ident()?.as_str() {
             "title" => {
                 s.expect('=')?;
-                s.string()?;
+                let t = s.string()?;
+                first_title.get_or_insert(t);
             }
             "body" => {
                 s.expect('{')?;

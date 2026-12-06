@@ -24,7 +24,7 @@ pub struct Point {
     pub y: f64,
 }
 
-/// Axis-aligned square, used for entities and for attributes inside them.
+/// Axis-aligned square, used for entities.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Square {
     pub center: Point,
@@ -32,6 +32,16 @@ pub struct Square {
 }
 
 /// Regular polygon chosen from the entity with the most connections.
+/// Axis-aligned rectangle, used for the attributes inside an entity. It is a
+/// square when the attribute has a comment, and a strip of the minimum top
+/// region height when it does not.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rect {
+    pub center: Point,
+    pub width: f64,
+    pub height: f64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct BaseTile {
     /// Name of the entity with the most connections.
@@ -48,7 +58,7 @@ pub struct BaseTile {
 pub struct PlacedEntity {
     pub name: String,
     pub square: Square,
-    pub attributes: Vec<Square>,
+    pub attributes: Vec<Rect>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

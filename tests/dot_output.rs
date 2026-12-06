@@ -61,6 +61,9 @@ fn an_attribute_without_a_comment_has_no_bottom_region() {
     let without = attribute_table(&dot, "id");
     assert_eq!(without.matches("<TR>").count(), 1, "only the top region: {without}");
     assert!(!without.contains("COLSPAN"));
+    // The top region stays at its minimum height instead of filling a square.
+    assert!(without.contains(r#"HEIGHT="30""#), "table was: {without}");
+    assert!(!attribute_table(&dot, "note").contains(r#"FIXEDSIZE="TRUE" WIDTH="124" HEIGHT="30""#));
     assert_eq!(attribute_table(&dot, "note").matches("<TR>").count(), 2);
 }
 

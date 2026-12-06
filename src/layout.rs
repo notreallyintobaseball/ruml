@@ -14,7 +14,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::parser::{Document, Entity};
-use crate::{Arrow, BaseTile, Layout, ParseError, PlacedEntity, Point, Square};
+use crate::{Arrow, BaseTile, Layout, ParseError, PlacedEntity, Point, Rect, Square};
 
 const MIN_ENTITY_SIDE: f64 = 60.0;
 /// Space between the entity border and its content. Equal to
@@ -24,9 +24,9 @@ pub const ATTRIBUTE_GAP: f64 = 10.0;
 /// Height of the row holding the entity name inside the entity square.
 pub const HEADER_HEIGHT: f64 = 24.0;
 const MIN_ATTRIBUTE_SIDE: f64 = 60.0;
-/// Height of the top region (name | type) of an attribute square when it also
-/// has a comment region below it. Without a comment the top region fills the
-/// whole square.
+/// Height of the top region (name | type) of an attribute. It is kept to this
+/// minimum: with a comment the comment region takes the rest of the square,
+/// without a comment the attribute is just this strip.
 pub const TOP_REGION_HEIGHT: f64 = 30.0;
 pub const COMMENT_LINE_HEIGHT: f64 = 12.0;
 /// Space around the text of a region, per side.
@@ -167,9 +167,16 @@ fn comment_fits(comment: &str, side: f64) -> bool {
         || TOP_REGION_HEIGHT + lines as f64 * COMMENT_LINE_HEIGHT + 2.0 * TEXT_PADDING <= side
 }
 
-/// Height of the column of stacked attribute squares.
-fn stack_height(count: usize, side: f64) -> f64 {
-    count as f64 * side + count.saturating_sub(1) as f64 * ATTRIBUTE_GAP
+/// Height of one attribute: a square of `side` when it has a comment region,
+/// otherwise only the top region.
+pub fn attribute_height(comment: &str, side: f64) -> f64 {
+    if comment_lines(comment, side).is_empty() { TOP_REGION_HEIGHT } else { side }
+}
+
+/// Height of the column of stacked attributes.
+fn stack_height(entity: &Entity, side: f64) -> f64 {
+    let heights: f64 = entity.attributes.iter().map(|a| attribute_height(&a.comment, side)).sum();
+    heights + entity.attributes.len().saturating_sub(1) as f64 * ATTRIBUTE_GAP
 }
 
 /// Side of the entity square: it holds the name and, below it, the stack.
@@ -180,27 +187,31 @@ fn entity_side(entity: &Entity) -> f64 {
     }
     let side = attribute_side(entity);
     let content_w = side.max(name);
-    let content_h = HEADER_HEIGHT + ATTRIBUTE_GAP + stack_height(entity.attributes.len(), side);
+    let content_h = HEADER_HEIGHT + ATTRIBUTE_GAP + stack_height(entity, side);
     (content_w.max(content_h) + 2.0 * PADDING).max(MIN_ENTITY_SIDE).ceil()
 }
 
-/// Attribute squares stacked in one column below the name row, centered as
-/// one block in the entity.
-fn attribute_squares(center: Point, entity: &Entity) -> Vec<Square> {
-    let count = entity.attributes.len();
-    if count == 0 {
+/// Attributes stacked in one column below the name row, centered as one
+/// block in the entity.
+fn attribute_rects(center: Point, entity: &Entity) -> Vec<Rect> {
+    if entity.attributes.is_empty() {
         return Vec::new();
     }
     let side = attribute_side(entity);
-    let content_h = HEADER_HEIGHT + ATTRIBUTE_GAP + stack_height(count, side);
-    let stack_top = center.y + content_h / 2.0 - HEADER_HEIGHT - ATTRIBUTE_GAP;
-    (0..count)
-        .map(|i| Square {
-            center: Point {
-                x: center.x,
-                y: stack_top - side / 2.0 - i as f64 * (side + ATTRIBUTE_GAP),
-            },
-            side,
+    let content_h = HEADER_HEIGHT + ATTRIBUTE_GAP + stack_height(entity, side);
+    let mut top = center.y + content_h / 2.0 - HEADER_HEIGHT - ATTRIBUTE_GAP;
+    entity
+        .attributes
+        .iter()
+        .map(|a| {
+            let height = attribute_height(&a.comment, side);
+            let rect = Rect {
+                center: Point { x: center.x, y: top - height / 2.0 },
+                width: side,
+                height,
+            };
+            top -= height + ATTRIBUTE_GAP;
+            rect
         })
         .collect()
 }
@@ -289,7 +300,7 @@ pub fn build(doc: &Document) -> Result<Layout, ParseError> {
         .map(|(i, e)| PlacedEntity {
             name: e.name.clone(),
             square: Square { center: center(i), side: sizes[i] },
-            attributes: attribute_squares(center(i), e),
+            attributes: attribute_rects(center(i), e),
         })
         .collect();
 

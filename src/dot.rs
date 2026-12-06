@@ -2,7 +2,7 @@
 //! with `neato` (or `dot -Kneato`).
 
 use crate::layout::{
-    ATTRIBUTE_GAP, HEADER_HEIGHT, TOP_REGION_HEIGHT, comment_lines,
+    ATTRIBUTE_GAP, HEADER_HEIGHT, TOP_REGION_HEIGHT, attribute_height, comment_lines,
 };
 use crate::parser::{Attribute, Document, Entity, Relationship};
 use crate::{Layout, PlacedEntity};
@@ -32,14 +32,16 @@ fn attribute_square(a: &Attribute, side: f64) -> String {
     let has_comment = !lines.is_empty();
     // The table border takes one unit on each side of the fixed size.
     let inner = side - 2.0;
-    let top_height = if has_comment { TOP_REGION_HEIGHT } else { inner };
+    let height = attribute_height(&a.comment, side);
+    // The top region keeps its minimum height; a comment region takes the rest.
+    let top_height = if has_comment { TOP_REGION_HEIGHT } else { height - 2.0 };
     let (left, right) = (inner / 2.0, inner / 2.0);
     // Dividers: between name and type, and above the comment region.
     let name_sides = if has_comment { r#" BORDER="1" SIDES="RB""# } else { r#" BORDER="1" SIDES="R""# };
     let type_sides = if has_comment { r#" BORDER="1" SIDES="B""# } else { "" };
 
     let mut t = format!(
-        r#"<TABLE PORT="{}" TOOLTIP="{}" BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" FIXEDSIZE="TRUE" WIDTH="{side}" HEIGHT="{side}">"#,
+        r#"<TABLE PORT="{}" TOOLTIP="{}" BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" FIXEDSIZE="TRUE" WIDTH="{side}" HEIGHT="{height}">"#,
         html_escape(&a.name),
         html_escape(&format!("{}: {}", a.name, a.ty)),
     );
@@ -64,7 +66,7 @@ fn attribute_square(a: &Attribute, side: f64) -> String {
 /// stacked in one column. Sizes and spacing follow the layout, so the table
 /// fills the entity square.
 fn entity_table(entity: &Entity, placed: &PlacedEntity) -> String {
-    let side = placed.attributes.first().map_or(0.0, |a| a.side);
+    let side = placed.attributes.first().map_or(0.0, |a| a.width);
     let mut t = format!(
         r#"<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="{ATTRIBUTE_GAP}" CELLPADDING="0">"#
     );

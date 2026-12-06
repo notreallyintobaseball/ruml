@@ -13,13 +13,21 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use crate::parser::Document;
+use crate::parser::{Document, Entity};
 use crate::{Arrow, BaseTile, Layout, ParseError, PlacedEntity, Point, Square};
 
 const MIN_ENTITY_SIDE: f64 = 60.0;
-const PADDING: f64 = 10.0;
-const ATTRIBUTE_SIDE: f64 = 20.0;
-const ATTRIBUTE_GAP: f64 = 10.0;
+/// Space between the entity border and its content. Equal to
+/// `ATTRIBUTE_GAP` so the DOT table spacing reproduces it.
+pub const PADDING: f64 = 10.0;
+pub const ATTRIBUTE_GAP: f64 = 10.0;
+/// Height of the row holding the entity name inside the entity square.
+pub const HEADER_HEIGHT: f64 = 24.0;
+const MIN_ATTRIBUTE_SIDE: f64 = 40.0;
+/// Estimated text widths per character, in points.
+const NAME_CHAR_WIDTH: f64 = 7.5;
+const ATTRIBUTE_CHAR_WIDTH: f64 = 6.0;
+const ATTRIBUTE_TEXT_PADDING: f64 = 8.0;
 const TILE_GAP: f64 = 40.0;
 /// Diameter of the base tile per Fibonacci step.
 pub const DIAMETER_UNIT: f64 = 100.0;
@@ -98,37 +106,68 @@ impl Placer {
     }
 }
 
-fn attribute_columns(count: usize) -> usize {
+pub fn attribute_columns(count: usize) -> usize {
     (count as f64).sqrt().ceil() as usize
 }
 
-fn entity_side(attributes: usize) -> f64 {
-    if attributes == 0 {
-        return MIN_ENTITY_SIDE;
-    }
-    let cols = attribute_columns(attributes) as f64;
-    let inner = cols * ATTRIBUTE_SIDE + (cols - 1.0) * ATTRIBUTE_GAP;
-    (inner + 2.0 * PADDING).max(MIN_ENTITY_SIDE)
+/// Estimated width of the entity name, which is drawn inside the square.
+pub fn name_width(entity: &Entity) -> f64 {
+    entity.name.chars().count() as f64 * NAME_CHAR_WIDTH
 }
 
-fn attribute_squares(center: Point, count: usize) -> Vec<Square> {
+/// Side of the inner squares of one entity. All of them are the same size and
+/// big enough for the longest attribute name or type, which is drawn inside.
+fn attribute_side(entity: &Entity) -> f64 {
+    let longest = entity
+        .attributes
+        .iter()
+        .map(|a| a.name.chars().count().max(a.ty.chars().count()))
+        .max()
+        .unwrap_or(0);
+    (longest as f64 * ATTRIBUTE_CHAR_WIDTH + ATTRIBUTE_TEXT_PADDING).max(MIN_ATTRIBUTE_SIDE).ceil()
+}
+
+/// Width and height of the attribute grid.
+fn grid_size(count: usize, side: f64) -> (f64, f64) {
+    let cols = attribute_columns(count);
+    let rows = count.div_ceil(cols.max(1));
+    let span = |n: usize| n as f64 * side + n.saturating_sub(1) as f64 * ATTRIBUTE_GAP;
+    (span(cols), span(rows))
+}
+
+/// Side of the entity square: it holds the name and, below it, the grid.
+fn entity_side(entity: &Entity) -> f64 {
+    let name = name_width(entity);
+    if entity.attributes.is_empty() {
+        return (name + 2.0 * PADDING).max(MIN_ENTITY_SIDE).ceil();
+    }
+    let (grid_w, grid_h) = grid_size(entity.attributes.len(), attribute_side(entity));
+    let content_w = grid_w.max(name);
+    let content_h = HEADER_HEIGHT + ATTRIBUTE_GAP + grid_h;
+    (content_w.max(content_h) + 2.0 * PADDING).max(MIN_ENTITY_SIDE).ceil()
+}
+
+/// Inner squares, below the name row, centered as one block in the entity.
+fn attribute_squares(center: Point, entity: &Entity) -> Vec<Square> {
+    let count = entity.attributes.len();
     if count == 0 {
         return Vec::new();
     }
+    let side = attribute_side(entity);
     let cols = attribute_columns(count);
-    let rows = count.div_ceil(cols);
-    let pitch = ATTRIBUTE_SIDE + ATTRIBUTE_GAP;
-    let width = cols as f64 * ATTRIBUTE_SIDE + (cols - 1) as f64 * ATTRIBUTE_GAP;
-    let height = rows as f64 * ATTRIBUTE_SIDE + (rows - 1) as f64 * ATTRIBUTE_GAP;
+    let (grid_w, grid_h) = grid_size(count, side);
+    let content_h = HEADER_HEIGHT + ATTRIBUTE_GAP + grid_h;
+    let grid_top = center.y + content_h / 2.0 - HEADER_HEIGHT - ATTRIBUTE_GAP;
+    let pitch = side + ATTRIBUTE_GAP;
     (0..count)
         .map(|i| {
             let (row, col) = (i / cols, i % cols);
             Square {
                 center: Point {
-                    x: center.x - width / 2.0 + ATTRIBUTE_SIDE / 2.0 + col as f64 * pitch,
-                    y: center.y + height / 2.0 - ATTRIBUTE_SIDE / 2.0 - row as f64 * pitch,
+                    x: center.x - grid_w / 2.0 + side / 2.0 + col as f64 * pitch,
+                    y: grid_top - side / 2.0 - row as f64 * pitch,
                 },
-                side: ATTRIBUTE_SIDE,
+                side,
             }
         })
         .collect()
@@ -168,7 +207,7 @@ pub fn build(doc: &Document) -> Result<Layout, ParseError> {
     }
     let sides = degree[hub].max(3);
 
-    let sizes: Vec<f64> = doc.entities.iter().map(|e| entity_side(e.attributes.len())).collect();
+    let sizes: Vec<f64> = doc.entities.iter().map(entity_side).collect();
     let min_distance = sizes.iter().cloned().fold(0.0, f64::max) + TILE_GAP;
     // Neighbouring tile centers are `2 * apothem = diameter * cos(pi / sides)` apart.
     let side_factor = (std::f64::consts::PI / sides as f64).cos();
@@ -218,7 +257,7 @@ pub fn build(doc: &Document) -> Result<Layout, ParseError> {
         .map(|(i, e)| PlacedEntity {
             name: e.name.clone(),
             square: Square { center: center(i), side: sizes[i] },
-            attributes: attribute_squares(center(i), e.attributes.len()),
+            attributes: attribute_squares(center(i), e),
         })
         .collect();
 

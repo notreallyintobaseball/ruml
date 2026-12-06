@@ -296,7 +296,7 @@ fn neighbours_sit_two_apothems_from_the_hub() {
 
 #[test]
 fn a_large_entity_enlarges_the_diameter_instead_of_overlapping_neighbours() {
-    // Nine attributes make the User square 100 wide, more than the triangle
+    // Nine attributes make the User square far wider than the triangle
     // diameter of 200 leaves room for.
     let attrs: String = (0..9).map(|i| format!("a{i} String {{ x }}\n")).collect();
     let src = format!(
@@ -317,4 +317,55 @@ fn a_large_entity_enlarges_the_diameter_instead_of_overlapping_neighbours() {
             "{name} overlaps User"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// The entity name and the attributes are drawn inside the entity square.
+// ---------------------------------------------------------------------------
+
+use ruml::layout::{HEADER_HEIGHT, PADDING};
+
+fn single_entity(name: &str, attributes: &str) -> Layout {
+    let src = format!(
+        r#"entity {{ name = "{name}" attributes {{ {attributes} }} }}
+        entity {{ name = "Other" }}
+        entity_relationship {{ title = "t" body {{ {name} o2o Other }} }}"#
+    );
+    layout_source(&src).expect("parses")
+}
+
+#[test]
+fn attributes_sit_below_the_name_row_and_never_cover_it() {
+    let layout = single_entity("User", "a String { x } b String { x } c String { x } d String { x }");
+    let user = entity(&layout, "User");
+    let entity_top = user.square.center.y + user.square.side / 2.0;
+
+    for attr in &user.attributes {
+        let attr_top = attr.center.y + attr.side / 2.0;
+        assert!(
+            attr_top <= entity_top - PADDING - HEADER_HEIGHT + EPS,
+            "attribute reaches into the name row"
+        );
+    }
+}
+
+#[test]
+fn attribute_squares_are_big_enough_for_their_labels() {
+    let layout = single_entity("User", "wallet_recharge_id Integer { x } id Integer { x }");
+    let user = entity(&layout, "User");
+
+    // 18 characters of the longest label need more than a minimal square.
+    for attr in &user.attributes {
+        assert!(attr.side >= 18.0 * 6.0, "side {} too small for the label", attr.side);
+    }
+    // All inner squares of an entity share one size.
+    assert!(user.attributes.iter().all(|a| (a.side - user.attributes[0].side).abs() < EPS));
+}
+
+#[test]
+fn a_long_entity_name_fits_inside_its_square() {
+    let layout = single_entity("WalletRechargeHistoryEntry", "id Integer { x }");
+    let entity_side = entity(&layout, "WalletRechargeHistoryEntry").square.side;
+
+    assert!(entity_side >= 26.0 * 7.5 + 2.0 * PADDING, "side {entity_side} too small for the name");
 }

@@ -3,7 +3,7 @@
 //! the center of an entity and cross the midpoint of a polygon side, so
 //! consecutive arrows of the hub are 360/N degrees apart.
 
-use ruml::{Arrow, Layout, PlacedEntity, Point, Square, layout_source};
+use ruml::{Arrow, Layout, PlacedEntity, Point, Rect, Square, layout_source};
 
 const EPS: f64 = 1e-6;
 
@@ -19,12 +19,13 @@ fn arrows_from<'a>(layout: &'a Layout, name: &str) -> Vec<&'a Arrow> {
     layout.arrows.iter().filter(|a| a.from == name).collect()
 }
 
-fn contains(outer: &Square, inner: &Square) -> bool {
-    let (o, i) = (outer.side / 2.0, inner.side / 2.0);
-    (inner.center.x - i) >= (outer.center.x - o) - EPS
-        && (inner.center.x + i) <= (outer.center.x + o) + EPS
-        && (inner.center.y - i) >= (outer.center.y - o) - EPS
-        && (inner.center.y + i) <= (outer.center.y + o) + EPS
+fn contains(outer: &Square, inner: &Rect) -> bool {
+    let o = outer.side / 2.0;
+    let (w, h) = (inner.width / 2.0, inner.height / 2.0);
+    (inner.center.x - w) >= (outer.center.x - o) - EPS
+        && (inner.center.x + w) <= (outer.center.x + o) + EPS
+        && (inner.center.y - h) >= (outer.center.y - o) - EPS
+        && (inner.center.y + h) <= (outer.center.y + o) + EPS
 }
 
 fn angle_deg(from: Point, to: Point) -> f64 {
@@ -138,7 +139,7 @@ fn entities_are_squares_and_attributes_are_inner_squares() {
     assert!(user.square.side > 0.0);
     assert_eq!(user.attributes.len(), 2);
     for attr in &user.attributes {
-        assert!(attr.side > 0.0 && attr.side < user.square.side);
+        assert!(attr.width > 0.0 && attr.width < user.square.side);
         assert!(contains(&user.square, attr), "attribute escapes entity square");
     }
     assert!(entity(&layout, "Wallet").attributes.is_empty());
@@ -341,7 +342,7 @@ fn attributes_sit_below_the_name_row_and_never_cover_it() {
     let entity_top = user.square.center.y + user.square.side / 2.0;
 
     for attr in &user.attributes {
-        let attr_top = attr.center.y + attr.side / 2.0;
+        let attr_top = attr.center.y + attr.height / 2.0;
         assert!(
             attr_top <= entity_top - PADDING - HEADER_HEIGHT + EPS,
             "attribute reaches into the name row"
@@ -354,12 +355,13 @@ fn attribute_squares_are_big_enough_for_their_labels() {
     let layout = single_entity("User", "wallet_recharge_id Integer { x } id Integer { x }");
     let user = entity(&layout, "User");
 
-    // 18 characters of the longest label need more than a minimal square.
+    // The name and the type each get half of the top region, so half of the
+    // square must hold 18 characters.
     for attr in &user.attributes {
-        assert!(attr.side >= 18.0 * 6.0, "side {} too small for the label", attr.side);
+        assert!(attr.width / 2.0 >= 18.0 * 6.0, "width {} too small for the label", attr.width);
     }
-    // All inner squares of an entity share one size.
-    assert!(user.attributes.iter().all(|a| (a.side - user.attributes[0].side).abs() < EPS));
+    // All attributes of an entity share one width.
+    assert!(user.attributes.iter().all(|a| (a.width - user.attributes[0].width).abs() < EPS));
 }
 
 #[test]
@@ -368,4 +370,62 @@ fn a_long_entity_name_fits_inside_its_square() {
     let entity_side = entity(&layout, "WalletRechargeHistoryEntry").square.side;
 
     assert!(entity_side >= 26.0 * 7.5 + 2.0 * PADDING, "side {entity_side} too small for the name");
+}
+
+#[test]
+fn attribute_squares_are_stacked_in_one_column() {
+    let layout = single_entity("User", "a String { x } b String { x } c String { x }");
+    let user = entity(&layout, "User");
+
+    assert_eq!(user.attributes.len(), 3);
+    for pair in user.attributes.windows(2) {
+        let (upper, lower) = (&pair[0], &pair[1]);
+        assert!((upper.center.x - lower.center.x).abs() < EPS, "not in one column");
+        let gap = (upper.center.y - upper.height / 2.0) - (lower.center.y + lower.height / 2.0);
+        assert!((gap - ruml::layout::ATTRIBUTE_GAP).abs() < EPS, "gap {gap} between squares");
+    }
+    // Declaration order is top to bottom.
+    assert!(user.attributes[0].center.y > user.attributes[2].center.y);
+}
+
+#[test]
+fn attribute_square_is_big_enough_for_its_wrapped_comment() {
+    use ruml::layout::{COMMENT_LINE_HEIGHT, TEXT_PADDING, TOP_REGION_HEIGHT, comment_lines};
+    let comment = "we will use this to dispatch all sorts of notifications to the user";
+    let layout = single_entity("User", &format!("email String {{ {comment} }}"));
+    let side = entity(&layout, "User").attributes[0].width;
+
+    let lines = comment_lines(comment, side);
+    let needed = TOP_REGION_HEIGHT + lines.len() as f64 * COMMENT_LINE_HEIGHT + 2.0 * TEXT_PADDING;
+    assert!(needed <= side, "comment needs {needed} but the square is {side}");
+    // No words are lost by wrapping.
+    assert_eq!(lines.join(" "), comment);
+}
+
+#[test]
+fn comment_lines_collapse_whitespace_and_do_not_exceed_the_width() {
+    use ruml::layout::comment_lines;
+    let lines = comment_lines("  we will use this\n   to dispatch\tall  ", 100.0);
+
+    assert_eq!(lines.join(" "), "we will use this to dispatch all");
+    assert!(lines.iter().all(|l| l.chars().count() <= 16), "lines: {lines:?}");
+    assert!(comment_lines("", 100.0).is_empty());
+    assert!(comment_lines("  \n ", 100.0).is_empty());
+}
+
+#[test]
+fn top_region_is_kept_to_its_minimum_height_without_a_comment() {
+    use ruml::layout::TOP_REGION_HEIGHT;
+    let layout = single_entity("User", "id Integer {} note String { has a comment }");
+    let user = entity(&layout, "User");
+    let (plain, commented) = (&user.attributes[0], &user.attributes[1]);
+
+    // Without a comment the attribute is only the top region.
+    assert!((plain.height - TOP_REGION_HEIGHT).abs() < EPS, "height {}", plain.height);
+    // With a comment it is a square whose comment region takes the rest.
+    assert!((commented.height - commented.width).abs() < EPS);
+    assert!(commented.height > TOP_REGION_HEIGHT);
+    // Same width, so the column stays aligned.
+    assert!((plain.width - commented.width).abs() < EPS);
+    assert!(contains(&user.square, plain) && contains(&user.square, commented));
 }

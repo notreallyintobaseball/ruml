@@ -1,8 +1,10 @@
 //! Graphviz DOT output. Nodes are pinned at the layout positions, so render
 //! with `neato` (or `dot -Kneato`).
 
-use crate::layout::{ATTRIBUTE_GAP, HEADER_HEIGHT, attribute_columns};
-use crate::parser::{Document, Entity, Relationship};
+use crate::layout::{
+    ATTRIBUTE_GAP, HEADER_HEIGHT, TOP_REGION_HEIGHT, attribute_height, comment_lines,
+};
+use crate::parser::{Attribute, Document, Entity, Relationship};
 use crate::{Layout, PlacedEntity};
 
 /// Graphviz positions and sizes are in inches, the layout is in points.
@@ -21,33 +23,59 @@ fn inches(points: f64) -> String {
     format!("{:.4}", points / POINTS_PER_INCH)
 }
 
-/// The entity as a table: the name on top, then the inner squares, each
-/// showing the attribute name and type. Sizes and spacing follow the layout,
-/// so the table fills the entity square.
-fn entity_table(entity: &Entity, placed: &PlacedEntity) -> String {
-    let side = placed.attributes.first().map_or(0.0, |a| a.side);
-    let cols = attribute_columns(entity.attributes.len());
+/// One attribute square, split into two regions. The top region has the
+/// attribute name on the left and its type on the right. The bottom region
+/// holds the comment and is only rendered when there is one; without it the
+/// top region fills the square.
+fn attribute_square(a: &Attribute, side: f64) -> String {
+    let lines = comment_lines(&a.comment, side);
+    let has_comment = !lines.is_empty();
+    // The table border takes one unit on each side of the fixed size.
+    let inner = side - 2.0;
+    let height = attribute_height(&a.comment, side);
+    // The top region keeps its minimum height; a comment region takes the rest.
+    let top_height = if has_comment { TOP_REGION_HEIGHT } else { height - 2.0 };
+    let (left, right) = (inner / 2.0, inner / 2.0);
+    // Dividers: between name and type, and above the comment region.
+    let name_sides = if has_comment { r#" BORDER="1" SIDES="RB""# } else { r#" BORDER="1" SIDES="R""# };
+    let type_sides = if has_comment { r#" BORDER="1" SIDES="B""# } else { "" };
+
     let mut t = format!(
-        r#"<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="{}" CELLPADDING="0">"#,
-        ATTRIBUTE_GAP
+        r#"<TABLE PORT="{}" TOOLTIP="{}" BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" FIXEDSIZE="TRUE" WIDTH="{side}" HEIGHT="{height}">"#,
+        html_escape(&a.name),
+        html_escape(&format!("{}: {}", a.name, a.ty)),
     );
     t.push_str(&format!(
-        r#"<TR><TD COLSPAN="{cols}" BORDER="0" HEIGHT="{}"><B>{}</B></TD></TR>"#,
-        HEADER_HEIGHT,
+        r#"<TR><TD WIDTH="{left}" HEIGHT="{top_height}"{name_sides}><FONT POINT-SIZE="10">{}</FONT></TD><TD WIDTH="{right}" HEIGHT="{top_height}"{type_sides}><FONT POINT-SIZE="10">{}</FONT></TD></TR>"#,
+        html_escape(&a.name),
+        html_escape(&a.ty),
+    ));
+    if has_comment {
+        let text: String =
+            lines.iter().map(|l| format!(r#"{}<BR ALIGN="LEFT"/>"#, html_escape(l))).collect();
+        t.push_str(&format!(
+            r#"<TR><TD COLSPAN="2" WIDTH="{inner}" HEIGHT="{}" ALIGN="LEFT" BALIGN="LEFT" CELLPADDING="3"><FONT POINT-SIZE="9">{text}</FONT></TD></TR>"#,
+            inner - TOP_REGION_HEIGHT,
+        ));
+    }
+    t.push_str("</TABLE>");
+    t
+}
+
+/// The entity as a table: the name on top, then the attribute squares
+/// stacked in one column. Sizes and spacing follow the layout, so the table
+/// fills the entity square.
+fn entity_table(entity: &Entity, placed: &PlacedEntity) -> String {
+    let side = placed.attributes.first().map_or(0.0, |a| a.width);
+    let mut t = format!(
+        r#"<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="{ATTRIBUTE_GAP}" CELLPADDING="0">"#
+    );
+    t.push_str(&format!(
+        r#"<TR><TD HEIGHT="{HEADER_HEIGHT}"><B>{}</B></TD></TR>"#,
         html_escape(&entity.name)
     ));
-    for row in entity.attributes.chunks(cols) {
-        t.push_str("<TR>");
-        for a in row {
-            t.push_str(&format!(
-                r#"<TD PORT="{}" WIDTH="{side}" HEIGHT="{side}" FIXEDSIZE="TRUE" TOOLTIP="{}"><FONT POINT-SIZE="10">{}<BR/>{}</FONT></TD>"#,
-                html_escape(&a.name),
-                html_escape(&format!("{}: {}", a.name, a.ty)),
-                html_escape(&a.name),
-                html_escape(&a.ty),
-            ));
-        }
-        t.push_str("</TR>");
+    for a in &entity.attributes {
+        t.push_str(&format!("<TR><TD>{}</TD></TR>", attribute_square(a, side)));
     }
     t.push_str("</TABLE>");
     t

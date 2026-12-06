@@ -1,5 +1,3 @@
-this project is a transpiler or translator from ruml language to graphviz dot language
-
 # RUML Language - v0.1.0 - Specification - Artifact - entity
 
 ## Keyword List

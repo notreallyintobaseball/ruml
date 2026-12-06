@@ -226,3 +226,95 @@ fn tie_goes_to_the_entity_declared_first_abe() {
     assert_eq!(layout.base_tile.hub, "Abe");
     assert_eq!(layout.base_tile.sides, 3);
 }
+
+// ---------------------------------------------------------------------------
+// The number of connections picks the Fibonacci number that sizes the tile.
+// ---------------------------------------------------------------------------
+
+use ruml::layout::{DIAMETER_UNIT, fibonacci};
+
+fn star(connections: usize) -> String {
+    let mut src = String::from("entity { name = \"Hub\" }\n");
+    let mut body = String::new();
+    for i in 0..connections {
+        src.push_str(&format!("entity {{ name = \"N{i}\" }}\n"));
+        body.push_str(&format!("Hub o2o N{i}\n"));
+    }
+    format!("{src}entity_relationship {{ title = \"t\" body {{\n{body}}} }}")
+}
+
+#[test]
+fn fibonacci_sequence_starts_at_one_one() {
+    let first: Vec<u64> = (1..=8).map(fibonacci).collect();
+    assert_eq!(first, [1, 1, 2, 3, 5, 8, 13, 21]);
+}
+
+#[test]
+fn diameter_is_the_fibonacci_number_of_the_connections_times_the_unit() {
+    // (connections, fibonacci number): 3 -> 2, 4 -> 3, 5 -> 5, 6 -> 8, 7 -> 13
+    for (connections, fib) in [(3, 2), (4, 3), (5, 5), (6, 8), (7, 13)] {
+        let layout = layout_source(&star(connections)).expect("parses");
+
+        assert_eq!(layout.base_tile.sides, connections);
+        let expected = DIAMETER_UNIT * fib as f64;
+        assert!(
+            (layout.base_tile.diameter - expected).abs() < 1e-6,
+            "{connections} connections: diameter {} != {expected}",
+            layout.base_tile.diameter
+        );
+    }
+}
+
+#[test]
+fn fewer_than_three_connections_use_the_triangle_fibonacci_number() {
+    for connections in [1, 2] {
+        let layout = layout_source(&star(connections)).expect("parses");
+
+        assert_eq!(layout.base_tile.sides, 3);
+        assert!((layout.base_tile.diameter - DIAMETER_UNIT * fibonacci(3) as f64).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn neighbours_sit_two_apothems_from_the_hub() {
+    for connections in [3, 4, 5, 6] {
+        let layout = layout_source(&star(connections)).expect("parses");
+        let hub = entity(&layout, "Hub").square.center;
+        // apothem = radius * cos(pi / sides), radius = diameter / 2
+        let apothem = layout.base_tile.diameter / 2.0 * (std::f64::consts::PI / connections as f64).cos();
+
+        for a in arrows_from(&layout, "Hub") {
+            let target = entity(&layout, &a.to).square.center;
+            assert!(
+                (distance(hub, target) - 2.0 * apothem).abs() < 1e-6,
+                "{connections} connections: {} is not 2 apothems away",
+                a.to
+            );
+        }
+    }
+}
+
+#[test]
+fn a_large_entity_enlarges_the_diameter_instead_of_overlapping_neighbours() {
+    // Nine attributes make the User square 100 wide, more than the triangle
+    // diameter of 200 leaves room for.
+    let attrs: String = (0..9).map(|i| format!("a{i} String {{ x }}\n")).collect();
+    let src = format!(
+        r#"entity {{ name = "User" attributes {{ {attrs} }} }}
+        entity {{ name = "A" }} entity {{ name = "B" }} entity {{ name = "C" }}
+        entity_relationship {{ title = "t" body {{ User o2o A
+ User o2o B
+ User o2o C }} }}"#
+    );
+    let layout = layout_source(&src).expect("parses");
+
+    assert!(layout.base_tile.diameter > DIAMETER_UNIT * fibonacci(3) as f64);
+    let user = entity(&layout, "User");
+    for name in ["A", "B", "C"] {
+        let other = entity(&layout, name);
+        assert!(
+            distance(user.square.center, other.square.center) > user.square.side,
+            "{name} overlaps User"
+        );
+    }
+}

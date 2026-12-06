@@ -138,3 +138,106 @@ fn unknown_arguments_are_a_usage_error() {
     assert_eq!(ruml(&root, &["--output"]).status.code(), Some(2));
     assert_eq!(ruml(&root, &["check", "--output", "x"]).status.code(), Some(2));
 }
+
+// ---------------------------------------------------------------------------
+// dot-to-image: a wrapper around `neato`
+// ---------------------------------------------------------------------------
+
+/// Runs ruml with `PATH` limited to `path_dir`, so only the neato we provide
+/// (or none) can be found.
+fn ruml_with_path(root: &Path, path_dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_ruml"))
+        .args(args)
+        .current_dir(root)
+        .env("PATH", path_dir)
+        .output()
+        .unwrap()
+}
+
+/// Directory holding a fake `neato` that logs its arguments to `calls.log`
+/// and creates the file given with `-o`.
+#[cfg(unix)]
+fn fake_neato(root: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = root.join("fakebin");
+    fs::create_dir_all(&bin).unwrap();
+    let script = bin.join("neato");
+    fs::write(
+        &script,
+        r#"#!/bin/sh
+dir="${0%/*}"
+if [ "$1" = "-V" ]; then echo "neato fake" >&2; exit 0; fi
+echo "$@" >> "$dir/calls.log"
+out=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-o" ]; then out="$2"; fi
+  shift
+done
+echo image > "$out"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    bin
+}
+
+#[test]
+fn dot_to_image_explains_how_to_install_graphviz_when_neato_is_missing() {
+    let root = workspace("no-neato");
+    write(&root, "a.dot", "digraph {}");
+    let empty = root.join("empty-bin");
+    fs::create_dir_all(&empty).unwrap();
+
+    let out = ruml_with_path(&root, &empty, &["dot-to-image"]);
+
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("neato"), "stderr was: {stderr}");
+    assert!(stderr.contains("Graphviz"), "stderr was: {stderr}");
+    assert!(stderr.contains("install"), "stderr was: {stderr}");
+    assert!(!root.join("a.png").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn dot_to_image_defaults_to_png_in_the_current_directory() {
+    let root = workspace("defaults");
+    write(&root, "a.dot", "digraph {}");
+    write(&root, "sub/b.dot", "digraph {}");
+    let bin = fake_neato(&root);
+
+    let out = ruml_with_path(&root, &bin, &["dot-to-image"]);
+
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(root.join("a.png").exists());
+    assert!(!root.join("sub/b.png").exists(), "only the current directory is read");
+    let calls = fs::read_to_string(bin.join("calls.log")).unwrap();
+    assert!(calls.starts_with("-Tpng "), "calls were: {calls}");
+    assert!(calls.contains("a.dot"));
+}
+
+#[cfg(unix)]
+#[test]
+fn dot_to_image_honors_format_and_output() {
+    let root = workspace("format-output");
+    write(&root, "a.dot", "digraph {}");
+    let bin = fake_neato(&root);
+
+    let out = ruml_with_path(&root, &bin, &["dot-to-image", "--format", "svg", "--output", "images"]);
+
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(root.join("images/a.svg").exists());
+    assert!(!root.join("a.png").exists());
+    assert!(fs::read_to_string(bin.join("calls.log")).unwrap().starts_with("-Tsvg "));
+}
+
+#[test]
+fn dot_to_image_rejects_unsupported_options() {
+    let root = workspace("dot-to-image-usage");
+
+    assert_eq!(ruml(&root, &["dot-to-image", "--recursively"]).status.code(), Some(2));
+    assert_eq!(ruml(&root, &["--format", "png"]).status.code(), Some(2));
+    assert_eq!(ruml(&root, &["check", "--format", "png"]).status.code(), Some(2));
+    assert_eq!(ruml(&root, &["dot-to-image", "--format"]).status.code(), Some(2));
+    assert_eq!(ruml(&root, &["dot-to-image", "--format", "png; rm -rf /"]).status.code(), Some(2));
+}

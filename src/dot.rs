@@ -1,8 +1,9 @@
 //! Graphviz DOT output. Nodes are pinned at the layout positions, so render
 //! with `neato` (or `dot -Kneato`).
 
-use crate::Layout;
-use crate::parser::{Document, Relationship};
+use crate::layout::{ATTRIBUTE_GAP, HEADER_HEIGHT, attribute_columns};
+use crate::parser::{Document, Entity, Relationship};
+use crate::{Layout, PlacedEntity};
 
 /// Graphviz positions and sizes are in inches, the layout is in points.
 const POINTS_PER_INCH: f64 = 72.0;
@@ -20,18 +21,30 @@ fn inches(points: f64) -> String {
     format!("{:.4}", points / POINTS_PER_INCH)
 }
 
-/// Inner squares as a table whose cells match the layout's attribute squares.
-fn attribute_table(entity: &crate::parser::Entity) -> String {
-    let count = entity.attributes.len();
-    let cols = (count as f64).sqrt().ceil() as usize;
-    let mut t = String::from(r#"<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="10" CELLPADDING="0">"#);
+/// The entity as a table: the name on top, then the inner squares, each
+/// showing the attribute name and type. Sizes and spacing follow the layout,
+/// so the table fills the entity square.
+fn entity_table(entity: &Entity, placed: &PlacedEntity) -> String {
+    let side = placed.attributes.first().map_or(0.0, |a| a.side);
+    let cols = attribute_columns(entity.attributes.len());
+    let mut t = format!(
+        r#"<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="{}" CELLPADDING="0">"#,
+        ATTRIBUTE_GAP
+    );
+    t.push_str(&format!(
+        r#"<TR><TD COLSPAN="{cols}" BORDER="0" HEIGHT="{}"><B>{}</B></TD></TR>"#,
+        HEADER_HEIGHT,
+        html_escape(&entity.name)
+    ));
     for row in entity.attributes.chunks(cols) {
         t.push_str("<TR>");
         for a in row {
             t.push_str(&format!(
-                r#"<TD PORT="{}" WIDTH="20" HEIGHT="20" FIXEDSIZE="TRUE" TOOLTIP="{}"></TD>"#,
+                r#"<TD PORT="{}" WIDTH="{side}" HEIGHT="{side}" FIXEDSIZE="TRUE" TOOLTIP="{}"><FONT POINT-SIZE="10">{}<BR/>{}</FONT></TD>"#,
                 html_escape(&a.name),
                 html_escape(&format!("{}: {}", a.name, a.ty)),
+                html_escape(&a.name),
+                html_escape(&a.ty),
             ));
         }
         t.push_str("</TR>");
@@ -75,7 +88,7 @@ pub fn render(doc: &Document, layout: &Layout) -> String {
     if let Some(title) = &doc.title {
         out.push_str(&format!("  label={};\n  labelloc=t;\n", quote(title)));
     }
-    out.push_str("  layout=neato;\n  splines=line;\n  overlap=true;\n  forcelabels=true;\n");
+    out.push_str("  layout=neato;\n  splines=line;\n  overlap=true;\n");
     out.push_str("  node [shape=box, margin=0];\n");
 
     for (entity, placed) in doc.entities.iter().zip(&layout.entities) {
@@ -84,7 +97,7 @@ pub fn render(doc: &Document, layout: &Layout) -> String {
         let label = if entity.attributes.is_empty() {
             format!("label={}", quote(&entity.name))
         } else {
-            format!("label=<{}>, xlabel={}", attribute_table(entity), quote(&entity.name))
+            format!("label=<{}>", entity_table(entity, placed))
         };
         out.push_str(&format!(
             "  {} [pos=\"{},{}!\", width={size}, height={size}, {label}];\n",

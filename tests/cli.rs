@@ -235,9 +235,45 @@ fn dot_to_image_honors_format_and_output() {
 fn dot_to_image_rejects_unsupported_options() {
     let root = workspace("dot-to-image-usage");
 
-    assert_eq!(ruml(&root, &["dot-to-image", "--recursively"]).status.code(), Some(2));
     assert_eq!(ruml(&root, &["--format", "png"]).status.code(), Some(2));
     assert_eq!(ruml(&root, &["check", "--format", "png"]).status.code(), Some(2));
     assert_eq!(ruml(&root, &["dot-to-image", "--format"]).status.code(), Some(2));
     assert_eq!(ruml(&root, &["dot-to-image", "--format", "png; rm -rf /"]).status.code(), Some(2));
+}
+
+#[cfg(unix)]
+#[test]
+fn dot_to_image_recursively_converts_sub_directories_next_to_their_sources() {
+    let root = workspace("d2i-recursive");
+    write(&root, "a.dot", "digraph {}");
+    write(&root, "sub/deep/b.dot", "digraph {}");
+    write(&root, ".hidden/c.dot", "digraph {}");
+    let bin = fake_neato(&root);
+
+    let out = ruml_with_path(&root, &bin, &["dot-to-image", "--recursively"]);
+
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(root.join("a.png").exists());
+    assert!(root.join("sub/deep/b.png").exists());
+    assert!(!root.join(".hidden/c.png").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn dot_to_image_recursively_with_output_keeps_the_directory_structure() {
+    let root = workspace("d2i-recursive-output");
+    write(&root, "a.dot", "digraph {}");
+    write(&root, "sub/a.dot", "digraph {}");
+    let bin = fake_neato(&root);
+
+    let out = ruml_with_path(
+        &root,
+        &bin,
+        &["dot-to-image", "--recursively", "--format", "svg", "--output", "images"],
+    );
+
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(root.join("images/a.svg").exists());
+    assert!(root.join("images/sub/a.svg").exists());
+    assert!(!root.join("sub/a.svg").exists());
 }

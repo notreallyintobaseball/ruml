@@ -3,7 +3,7 @@
 //! ```text
 //! ruml [--recursively] [--output <dir>]
 //! ruml check [--recursively]
-//! ruml dot-to-image [--format <format>] [--output <dir>]
+//! ruml dot-to-image [--recursively] [--format <format>] [--output <dir>]
 //! ```
 
 use std::fs;
@@ -13,7 +13,7 @@ use std::process::Command as Process;
 
 pub const USAGE: &str = "usage: ruml [--recursively] [--output <dir>]
        ruml check [--recursively]
-       ruml dot-to-image [--format <format>] [--output <dir>]";
+       ruml dot-to-image [--recursively] [--format <format>] [--output <dir>]";
 
 pub const DEFAULT_FORMAT: &str = "png";
 
@@ -73,9 +73,6 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         }
         Command::Check | Command::Transpile if opts.format.is_some() => {
             return Err("--format can only be used with dot-to-image".into());
-        }
-        Command::DotToImage if opts.recursively => {
-            return Err("--recursively cannot be used with dot-to-image".into());
         }
         _ => {}
     }
@@ -186,7 +183,8 @@ pub fn run(args: &[String], root: &Path) -> i32 {
     0
 }
 
-/// Wraps `neato -T<format> <file>.dot -o <output>/<file>.<format>`.
+/// Wraps `neato -T<format> <file>.dot -o <output>/<file>.<format>`. Files found
+/// in sub-directories keep their relative path under the output directory.
 fn dot_to_image(opts: &Options, root: &Path) -> i32 {
     match Process::new(RENDERER).arg("-V").output() {
         Ok(_) => {}
@@ -204,7 +202,7 @@ fn dot_to_image(opts: &Options, root: &Path) -> i32 {
     // `svg:cairo` style formats still produce a plain `.svg` file name.
     let extension = format.split(':').next().unwrap_or(format);
     let out_dir = root.join(opts.output.as_deref().unwrap_or(Path::new(".")));
-    let files = match find_files(root, "dot", false) {
+    let files = match find_files(root, "dot", opts.recursively) {
         Ok(f) => f,
         Err(e) => {
             eprintln!("ruml: cannot read {}: {e}", root.display());
@@ -219,8 +217,14 @@ fn dot_to_image(opts: &Options, root: &Path) -> i32 {
     let mut failures = 0;
     for file in &files {
         let shown = file.strip_prefix(root).unwrap_or(file).display();
-        let stem = file.file_stem().unwrap_or_default();
-        let target = out_dir.join(stem).with_extension(extension);
+        let target = out_dir.join(file.strip_prefix(root).unwrap_or(file)).with_extension(extension);
+        if let Some(parent) = target.parent() {
+            if let Err(e) = fs::create_dir_all(parent) {
+                eprintln!("{}: {e}", parent.display());
+                failures += 1;
+                continue;
+            }
+        }
         let status = Process::new(RENDERER)
             .arg(format!("-T{format}"))
             .arg(file)

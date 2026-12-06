@@ -68,13 +68,19 @@ ruml dot-to-image --format svg
 ruml dot-to-image --output ./images
 ```
 
-- both options together
+- converts all `.dot` files in the current directory and sub-directories recursively. each image is written next to its `.dot` file
 
 ```
-ruml dot-to-image --format svg --output ./images
+ruml dot-to-image --recursively
 ```
 
-Any output format supported by your graphviz installation can be used with `--format` (see `neato -T?`). `dot-to-image` only reads the current directory and does not accept `--recursively`.
+- all options together. with `--output` the sub-directory structure is kept inside the output directory (`./images/sub/a.svg`)
+
+```
+ruml dot-to-image --recursively --format svg --output ./images
+```
+
+Any output format supported by your graphviz installation can be used with `--format` (see `neato -T?`).
 
 ### Installing graphviz
 

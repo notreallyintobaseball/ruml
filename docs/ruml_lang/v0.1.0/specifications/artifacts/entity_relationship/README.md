@@ -18,6 +18,7 @@
 
 ## Template
 
+- diagram_title: alpha-numeric with whitespaces. no new lines.
 - relationship_type
   - one_to_one
   - one_to_many
@@ -29,6 +30,9 @@
   - a
   - both_ways_arrow
   - ba
+- relationship_type_line_string: alpha-numeric with whitespaces. no new lines
+- entity_name: the name given to an entity previously define
+- entity_attribute_name: entity's attribute name from an entity previously define
 
 ```
 entity_relationship {

@@ -36,8 +36,12 @@ pub struct Square {
 pub struct BaseTile {
     /// Name of the entity with the most connections.
     pub hub: String,
-    /// Number of polygon sides (== connections of the hub).
+    /// Number of polygon sides (== connections of the hub, at least 3).
     pub sides: usize,
+    /// Diameter of the polygon's circumscribed circle:
+    /// `layout::DIAMETER_UNIT * layout::fibonacci(sides)`, enlarged only when
+    /// the largest entity would otherwise overlap its neighbours.
+    pub diameter: f64,
 }
 
 #[derive(Debug, Clone, PartialEq)]

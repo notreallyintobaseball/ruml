@@ -5,6 +5,11 @@
 //! tile centers. An arrow leaves the center of an entity and crosses the
 //! midpoint of a tile side, so neighbours are placed `2 * apothem` away in
 //! the direction of a side midpoint.
+//!
+//! The size of the tile follows the Fibonacci sequence: the diameter of the
+//! polygon (of its circumscribed circle) is `DIAMETER_UNIT * fibonacci(sides)`.
+//! The diameter grows when needed so that the largest entity never overlaps
+//! its neighbours.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -16,6 +21,18 @@ const PADDING: f64 = 10.0;
 const ATTRIBUTE_SIDE: f64 = 20.0;
 const ATTRIBUTE_GAP: f64 = 10.0;
 const TILE_GAP: f64 = 40.0;
+/// Diameter of the base tile per Fibonacci step.
+pub const DIAMETER_UNIT: f64 = 100.0;
+
+/// Fibonacci number `n` where `fibonacci(1) == fibonacci(2) == 1`.
+/// Saturates instead of overflowing.
+pub fn fibonacci(n: usize) -> u64 {
+    let (mut a, mut b) = (0u64, 1u64);
+    for _ in 0..n {
+        (a, b) = (b, a.saturating_add(b));
+    }
+    a
+}
 
 #[derive(Clone, Copy)]
 struct Slot {
@@ -152,7 +169,11 @@ pub fn build(doc: &Document) -> Result<Layout, ParseError> {
     let sides = degree[hub].max(3);
 
     let sizes: Vec<f64> = doc.entities.iter().map(|e| entity_side(e.attributes.len())).collect();
-    let distance = sizes.iter().cloned().fold(0.0, f64::max) + TILE_GAP;
+    let min_distance = sizes.iter().cloned().fold(0.0, f64::max) + TILE_GAP;
+    // Neighbouring tile centers are `2 * apothem = diameter * cos(pi / sides)` apart.
+    let side_factor = (std::f64::consts::PI / sides as f64).cos();
+    let diameter = (DIAMETER_UNIT * fibonacci(sides) as f64).max(min_distance / side_factor);
+    let distance = diameter * side_factor;
 
     let mut placer = Placer { distance, sides, slots: vec![None; count], occupied: HashSet::new() };
     let hub_slot = Slot { x: 0.0, y: 0.0, offset: if sides % 2 == 1 { 90.0 } else { 0.0 } };
@@ -220,7 +241,7 @@ pub fn build(doc: &Document) -> Result<Layout, ParseError> {
     }
 
     Ok(Layout {
-        base_tile: BaseTile { hub: doc.entities[hub].name.clone(), sides },
+        base_tile: BaseTile { hub: doc.entities[hub].name.clone(), sides, diameter },
         entities,
         arrows,
     })

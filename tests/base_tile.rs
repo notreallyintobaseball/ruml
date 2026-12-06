@@ -1,0 +1,228 @@
+//! The entity with the most connections decides the base tile polygon.
+//! A hub with N connections gives an N-sided regular polygon. Arrows leave
+//! the center of an entity and cross the midpoint of a polygon side, so
+//! consecutive arrows of the hub are 360/N degrees apart.
+
+use ruml::{Arrow, Layout, PlacedEntity, Point, Square, layout_source};
+
+const EPS: f64 = 1e-6;
+
+fn entity<'a>(layout: &'a Layout, name: &str) -> &'a PlacedEntity {
+    layout
+        .entities
+        .iter()
+        .find(|e| e.name == name)
+        .unwrap_or_else(|| panic!("entity {name} not placed"))
+}
+
+fn arrows_from<'a>(layout: &'a Layout, name: &str) -> Vec<&'a Arrow> {
+    layout.arrows.iter().filter(|a| a.from == name).collect()
+}
+
+fn contains(outer: &Square, inner: &Square) -> bool {
+    let (o, i) = (outer.side / 2.0, inner.side / 2.0);
+    (inner.center.x - i) >= (outer.center.x - o) - EPS
+        && (inner.center.x + i) <= (outer.center.x + o) + EPS
+        && (inner.center.y - i) >= (outer.center.y - o) - EPS
+        && (inner.center.y + i) <= (outer.center.y + o) + EPS
+}
+
+fn angle_deg(from: Point, to: Point) -> f64 {
+    (to.y - from.y).atan2(to.x - from.x).to_degrees().rem_euclid(360.0)
+}
+
+fn distance(a: Point, b: Point) -> f64 {
+    ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
+}
+
+#[test]
+fn hub_with_three_connections_selects_triangle() {
+    let src = include_str!("assets/scenario_a.ruml");
+    let layout = layout_source(src).expect("scenario_a parses");
+
+    assert_eq!(layout.base_tile.hub, "Foo");
+    assert_eq!(layout.base_tile.sides, 3);
+}
+
+#[test]
+fn hub_with_four_connections_selects_square() {
+    let src = r#"
+        entity { name = "Foo" }
+        entity { name = "A" }
+        entity { name = "B" }
+        entity { name = "C" }
+        entity { name = "D" }
+        entity_relationship {
+          title = "four"
+          body {
+            Foo o2o A
+            Foo o2o B
+            Foo o2o C
+            Foo o2o D
+            A o2o B
+          }
+        }
+    "#;
+    let layout = layout_source(src).expect("parses");
+
+    // Foo has 4 connections; A and B have 2 each.
+    assert_eq!(layout.base_tile.hub, "Foo");
+    assert_eq!(layout.base_tile.sides, 4);
+}
+
+#[test]
+fn hub_arrows_start_at_center_and_cross_side_midpoints() {
+    let src = include_str!("assets/scenario_a.ruml");
+    let layout = layout_source(src).expect("parses");
+    let sides = layout.base_tile.sides;
+    let foo = entity(&layout, "Foo").square.center;
+
+    let arrows = arrows_from(&layout, "Foo");
+    assert_eq!(arrows.len(), sides);
+
+    // Every arrow starts at the center of its source entity.
+    for a in &layout.arrows {
+        let origin = entity(&layout, &a.from).square.center;
+        assert!(distance(a.start, origin) < EPS, "{} -> {} not from center", a.from, a.to);
+    }
+
+    // Consecutive hub arrows are 360/sides degrees apart, which is the
+    // direction of the midpoints of a regular polygon's sides.
+    let mut angles: Vec<f64> = arrows.iter().map(|a| a.direction_deg).collect();
+    angles.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let step = 360.0 / sides as f64;
+    for i in 0..sides {
+        let next = if i + 1 < sides { angles[i + 1] } else { angles[0] + 360.0 };
+        assert!((next - angles[i] - step).abs() < 1e-4, "gap {} != {step}", next - angles[i]);
+    }
+
+    // Each arrow aims at its target: the target center lies on the ray,
+    // and all targets are equally far (adjacent tiles share a side midpoint).
+    let dists: Vec<f64> = arrows
+        .iter()
+        .map(|a| {
+            let target = entity(&layout, &a.to).square.center;
+            let d = (angle_deg(foo, target) - a.direction_deg).rem_euclid(360.0);
+            assert!(d < 1e-4 || (360.0 - d) < 1e-4, "{} off its ray", a.to);
+            distance(foo, target)
+        })
+        .collect();
+    assert!(dists.iter().all(|d| (d - dists[0]).abs() < 1e-4));
+}
+
+#[test]
+fn entities_are_squares_and_attributes_are_inner_squares() {
+    let src = r#"
+        entity {
+          name = "User"
+          attributes {
+            email String { notifications }
+            wallet_id Wallet { reference }
+          }
+        }
+        entity { name = "Wallet" }
+        entity { name = "Log" }
+        entity { name = "Audit" }
+        entity_relationship {
+          title = "t"
+          body {
+            User o2o Wallet
+            User o2o Log
+            User o2o Audit
+          }
+        }
+    "#;
+    let layout = layout_source(src).expect("parses");
+
+    let user = entity(&layout, "User");
+    assert!(user.square.side > 0.0);
+    assert_eq!(user.attributes.len(), 2);
+    for attr in &user.attributes {
+        assert!(attr.side > 0.0 && attr.side < user.square.side);
+        assert!(contains(&user.square, attr), "attribute escapes entity square");
+    }
+    assert!(entity(&layout, "Wallet").attributes.is_empty());
+}
+
+fn chain(connections: &[(&str, &str)]) -> String {
+    let mut names: Vec<&str> = connections.iter().flat_map(|(a, b)| [*a, *b]).collect();
+    names.sort();
+    names.dedup();
+    let entities: String = names.iter().map(|n| format!("entity {{ name = \"{n}\" }}\n")).collect();
+    let body: String = connections.iter().map(|(a, b)| format!("{a} o2o {b}\n")).collect();
+    format!("{entities}entity_relationship {{ title = \"t\" body {{\n{body}}} }}")
+}
+
+#[test]
+fn hub_with_one_connection_falls_back_to_triangle() {
+    let layout = layout_source(&chain(&[("Foo", "Bar")])).expect("parses");
+
+    assert_eq!(layout.base_tile.sides, 3);
+}
+
+#[test]
+fn hub_with_two_connections_falls_back_to_triangle() {
+    // Bar has 2 connections, Foo and Doo have 1 each.
+    let layout = layout_source(&chain(&[("Foo", "Bar"), ("Bar", "Doo")])).expect("parses");
+
+    assert_eq!(layout.base_tile.hub, "Bar");
+    assert_eq!(layout.base_tile.sides, 3);
+}
+
+#[test]
+fn arrows_of_an_underfilled_triangle_use_distinct_side_midpoints() {
+    let layout = layout_source(&chain(&[("Foo", "Bar"), ("Foo", "Doo")])).expect("parses");
+    let arrows = arrows_from(&layout, "Foo");
+    assert_eq!(arrows.len(), 2);
+
+    // Two of the three triangle sides are used: the angle between the
+    // arrows is a multiple of 120 degrees, and never 0.
+    let gap = (arrows[0].direction_deg - arrows[1].direction_deg).rem_euclid(120.0);
+    assert!(gap < 1e-4 || (120.0 - gap) < 1e-4, "arrows not on triangle side midpoints");
+    assert!(
+        (arrows[0].direction_deg - arrows[1].direction_deg).abs() > 1e-4,
+        "two arrows share a side"
+    );
+}
+
+/// Zed and Abe both have 3 connections. Only the entity declaration order
+/// differs between the two sources, so the winner cannot come from sorting
+/// by name or from the order of relationships.
+fn tied_source(first: &str, second: &str) -> String {
+    format!(
+        r#"
+        entity {{ name = "{first}" }}
+        entity {{ name = "{second}" }}
+        entity {{ name = "L1" }}
+        entity {{ name = "L2" }}
+        entity {{ name = "L3" }}
+        entity {{ name = "L4" }}
+        entity_relationship {{
+          title = "tie"
+          body {{
+            Abe o2o L3
+            Abe o2o L4
+            Zed o2o L1
+            Zed o2o L2
+            Zed o2o Abe
+          }}
+        }}
+    "#
+    )
+}
+
+#[test]
+fn tie_goes_to_the_entity_declared_first_zed() {
+    let layout = layout_source(&tied_source("Zed", "Abe")).expect("parses");
+
+    assert_eq!(layout.base_tile.hub, "Zed");
+    assert_eq!(layout.base_tile.sides, 3);
+}
+
+#[test]
+fn tie_goes_to_the_entity_declared_first_abe() {
+    let layout = layout_source(&tied_source("Abe", "Zed")).expect("parses");
+
+    assert_eq!(layout.base_tile.hub, "Abe");
+    assert_eq!(layout.base_tile.sides, 3);
+}

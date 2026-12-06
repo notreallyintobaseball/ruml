@@ -23,11 +23,18 @@ pub const PADDING: f64 = 10.0;
 pub const ATTRIBUTE_GAP: f64 = 10.0;
 /// Height of the row holding the entity name inside the entity square.
 pub const HEADER_HEIGHT: f64 = 24.0;
-const MIN_ATTRIBUTE_SIDE: f64 = 40.0;
+const MIN_ATTRIBUTE_SIDE: f64 = 60.0;
+/// Height of the top region (name | type) of an attribute square when it also
+/// has a comment region below it. Without a comment the top region fills the
+/// whole square.
+pub const TOP_REGION_HEIGHT: f64 = 30.0;
+pub const COMMENT_LINE_HEIGHT: f64 = 12.0;
+/// Space around the text of a region, per side.
+pub const TEXT_PADDING: f64 = 4.0;
 /// Estimated text widths per character, in points.
 const NAME_CHAR_WIDTH: f64 = 7.5;
 const ATTRIBUTE_CHAR_WIDTH: f64 = 6.0;
-const ATTRIBUTE_TEXT_PADDING: f64 = 8.0;
+const COMMENT_CHAR_WIDTH: f64 = 5.5;
 const TILE_GAP: f64 = 40.0;
 /// Diameter of the base tile per Fibonacci step.
 pub const DIAMETER_UNIT: f64 = 100.0;
@@ -106,17 +113,39 @@ impl Placer {
     }
 }
 
-pub fn attribute_columns(count: usize) -> usize {
-    (count as f64).sqrt().ceil() as usize
-}
-
 /// Estimated width of the entity name, which is drawn inside the square.
 pub fn name_width(entity: &Entity) -> f64 {
     entity.name.chars().count() as f64 * NAME_CHAR_WIDTH
 }
 
-/// Side of the inner squares of one entity. All of them are the same size and
-/// big enough for the longest attribute name or type, which is drawn inside.
+/// The comment as lines that fit an attribute square of `side`. Whitespace
+/// and line breaks of the source are collapsed, then the words are wrapped.
+/// An empty comment gives no lines: the region is not rendered.
+pub fn comment_lines(comment: &str, side: f64) -> Vec<String> {
+    let per_line = (((side - 2.0 * TEXT_PADDING) / COMMENT_CHAR_WIDTH).floor() as usize).max(1);
+    let mut lines: Vec<String> = Vec::new();
+    for word in comment.split_whitespace() {
+        let mut word = word.to_string();
+        // Words longer than a line are split.
+        while word.chars().count() > per_line {
+            let head: String = word.chars().take(per_line).collect();
+            word = word.chars().skip(per_line).collect();
+            lines.push(head);
+        }
+        match lines.last_mut() {
+            Some(last) if last.chars().count() + 1 + word.chars().count() <= per_line => {
+                last.push(' ');
+                last.push_str(&word);
+            }
+            _ => lines.push(word),
+        }
+    }
+    lines
+}
+
+/// Side of the attribute squares of one entity. They are all the same size:
+/// each half of the top region holds the longest name or type, and the
+/// smallest square that also holds the wrapped comments is used.
 fn attribute_side(entity: &Entity) -> f64 {
     let longest = entity
         .attributes
@@ -124,51 +153,54 @@ fn attribute_side(entity: &Entity) -> f64 {
         .map(|a| a.name.chars().count().max(a.ty.chars().count()))
         .max()
         .unwrap_or(0);
-    (longest as f64 * ATTRIBUTE_CHAR_WIDTH + ATTRIBUTE_TEXT_PADDING).max(MIN_ATTRIBUTE_SIDE).ceil()
+    let halves = 2.0 * (longest as f64 * ATTRIBUTE_CHAR_WIDTH + 2.0 * TEXT_PADDING);
+    let mut side = (halves.max(MIN_ATTRIBUTE_SIDE) / 2.0).ceil() * 2.0;
+    while !entity.attributes.iter().all(|a| comment_fits(&a.comment, side)) {
+        side += 2.0;
+    }
+    side
 }
 
-/// Width and height of the attribute grid.
-fn grid_size(count: usize, side: f64) -> (f64, f64) {
-    let cols = attribute_columns(count);
-    let rows = count.div_ceil(cols.max(1));
-    let span = |n: usize| n as f64 * side + n.saturating_sub(1) as f64 * ATTRIBUTE_GAP;
-    (span(cols), span(rows))
+fn comment_fits(comment: &str, side: f64) -> bool {
+    let lines = comment_lines(comment, side).len();
+    lines == 0
+        || TOP_REGION_HEIGHT + lines as f64 * COMMENT_LINE_HEIGHT + 2.0 * TEXT_PADDING <= side
 }
 
-/// Side of the entity square: it holds the name and, below it, the grid.
+/// Height of the column of stacked attribute squares.
+fn stack_height(count: usize, side: f64) -> f64 {
+    count as f64 * side + count.saturating_sub(1) as f64 * ATTRIBUTE_GAP
+}
+
+/// Side of the entity square: it holds the name and, below it, the stack.
 fn entity_side(entity: &Entity) -> f64 {
     let name = name_width(entity);
     if entity.attributes.is_empty() {
         return (name + 2.0 * PADDING).max(MIN_ENTITY_SIDE).ceil();
     }
-    let (grid_w, grid_h) = grid_size(entity.attributes.len(), attribute_side(entity));
-    let content_w = grid_w.max(name);
-    let content_h = HEADER_HEIGHT + ATTRIBUTE_GAP + grid_h;
+    let side = attribute_side(entity);
+    let content_w = side.max(name);
+    let content_h = HEADER_HEIGHT + ATTRIBUTE_GAP + stack_height(entity.attributes.len(), side);
     (content_w.max(content_h) + 2.0 * PADDING).max(MIN_ENTITY_SIDE).ceil()
 }
 
-/// Inner squares, below the name row, centered as one block in the entity.
+/// Attribute squares stacked in one column below the name row, centered as
+/// one block in the entity.
 fn attribute_squares(center: Point, entity: &Entity) -> Vec<Square> {
     let count = entity.attributes.len();
     if count == 0 {
         return Vec::new();
     }
     let side = attribute_side(entity);
-    let cols = attribute_columns(count);
-    let (grid_w, grid_h) = grid_size(count, side);
-    let content_h = HEADER_HEIGHT + ATTRIBUTE_GAP + grid_h;
-    let grid_top = center.y + content_h / 2.0 - HEADER_HEIGHT - ATTRIBUTE_GAP;
-    let pitch = side + ATTRIBUTE_GAP;
+    let content_h = HEADER_HEIGHT + ATTRIBUTE_GAP + stack_height(count, side);
+    let stack_top = center.y + content_h / 2.0 - HEADER_HEIGHT - ATTRIBUTE_GAP;
     (0..count)
-        .map(|i| {
-            let (row, col) = (i / cols, i % cols);
-            Square {
-                center: Point {
-                    x: center.x - grid_w / 2.0 + side / 2.0 + col as f64 * pitch,
-                    y: grid_top - side / 2.0 - row as f64 * pitch,
-                },
-                side,
-            }
+        .map(|i| Square {
+            center: Point {
+                x: center.x,
+                y: stack_top - side / 2.0 - i as f64 * (side + ATTRIBUTE_GAP),
+            },
+            side,
         })
         .collect()
 }

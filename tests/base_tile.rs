@@ -354,9 +354,10 @@ fn attribute_squares_are_big_enough_for_their_labels() {
     let layout = single_entity("User", "wallet_recharge_id Integer { x } id Integer { x }");
     let user = entity(&layout, "User");
 
-    // 18 characters of the longest label need more than a minimal square.
+    // The name and the type each get half of the top region, so half of the
+    // square must hold 18 characters.
     for attr in &user.attributes {
-        assert!(attr.side >= 18.0 * 6.0, "side {} too small for the label", attr.side);
+        assert!(attr.side / 2.0 >= 18.0 * 6.0, "side {} too small for the label", attr.side);
     }
     // All inner squares of an entity share one size.
     assert!(user.attributes.iter().all(|a| (a.side - user.attributes[0].side).abs() < EPS));
@@ -368,4 +369,45 @@ fn a_long_entity_name_fits_inside_its_square() {
     let entity_side = entity(&layout, "WalletRechargeHistoryEntry").square.side;
 
     assert!(entity_side >= 26.0 * 7.5 + 2.0 * PADDING, "side {entity_side} too small for the name");
+}
+
+#[test]
+fn attribute_squares_are_stacked_in_one_column() {
+    let layout = single_entity("User", "a String { x } b String { x } c String { x }");
+    let user = entity(&layout, "User");
+
+    assert_eq!(user.attributes.len(), 3);
+    for pair in user.attributes.windows(2) {
+        let (upper, lower) = (&pair[0], &pair[1]);
+        assert!((upper.center.x - lower.center.x).abs() < EPS, "not in one column");
+        let gap = (upper.center.y - upper.side / 2.0) - (lower.center.y + lower.side / 2.0);
+        assert!((gap - ruml::layout::ATTRIBUTE_GAP).abs() < EPS, "gap {gap} between squares");
+    }
+    // Declaration order is top to bottom.
+    assert!(user.attributes[0].center.y > user.attributes[2].center.y);
+}
+
+#[test]
+fn attribute_square_is_big_enough_for_its_wrapped_comment() {
+    use ruml::layout::{COMMENT_LINE_HEIGHT, TEXT_PADDING, TOP_REGION_HEIGHT, comment_lines};
+    let comment = "we will use this to dispatch all sorts of notifications to the user";
+    let layout = single_entity("User", &format!("email String {{ {comment} }}"));
+    let side = entity(&layout, "User").attributes[0].side;
+
+    let lines = comment_lines(comment, side);
+    let needed = TOP_REGION_HEIGHT + lines.len() as f64 * COMMENT_LINE_HEIGHT + 2.0 * TEXT_PADDING;
+    assert!(needed <= side, "comment needs {needed} but the square is {side}");
+    // No words are lost by wrapping.
+    assert_eq!(lines.join(" "), comment);
+}
+
+#[test]
+fn comment_lines_collapse_whitespace_and_do_not_exceed_the_width() {
+    use ruml::layout::comment_lines;
+    let lines = comment_lines("  we will use this\n   to dispatch\tall  ", 100.0);
+
+    assert_eq!(lines.join(" "), "we will use this to dispatch all");
+    assert!(lines.iter().all(|l| l.chars().count() <= 16), "lines: {lines:?}");
+    assert!(comment_lines("", 100.0).is_empty());
+    assert!(comment_lines("  \n ", 100.0).is_empty());
 }
